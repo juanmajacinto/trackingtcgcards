@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "default": "trackingtcgcards-07"
+  },
+  "targets": {
+    "trackingtcgcards-07": {
+      "hosting": {
+        "web": [
+          "trackingtcgcards"
+        ]
+      }
+    }
+  }
+}

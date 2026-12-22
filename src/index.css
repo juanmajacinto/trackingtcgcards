@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+:root {
+  --bg-arena: #0A1017;
+  --bg-slate: #0F1923;
+  --bg-panel: #16222E;
+  --ink-bone: #ECE8E1;
+  --ink-steel: #8B9BB4;
+  --strike-red: #FF4655;
+  --pulse-cyan: #00D1FF;
+  --tac-mint: #10F5B8;
+  --duel-gold: #F5B731;
+  --hairline: rgba(236, 232, 225, 0.14);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    font-family: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-arena);
+    color: var(--ink-bone);
+    background-image:
+      radial-gradient(ellipse 65% 45% at 10% -5%, rgba(255, 70, 85, 0.14), transparent 60%),
+      radial-gradient(ellipse 55% 40% at 92% 8%, rgba(0, 209, 255, 0.1), transparent 55%),
+      linear-gradient(rgba(236, 232, 225, 0.028) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(236, 232, 225, 0.028) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+    background-attachment: fixed;
+    overscroll-behavior-y: contain;
+  }
+}
+
+.font-display {
+  font-family: "Barlow Condensed", sans-serif;
+  letter-spacing: 0.03em;
+}
+
+.font-hud {
+  font-family: "Chakra Petch", sans-serif;
+}
+
+.font-mono-tech {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Valorant / Tactical chamfered geometry */
+.clip-chamfer {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 14px) 0,
+    100% 14px,
+    100% 100%,
+    14px 100%,
+    0 calc(100% - 14px)
+  );
+}
+
+.clip-chamfer-sm {
+  clip-path: polygon(
+    0 0,
+    calc(100% - 9px) 0,
+    100% 9px,
+    100% 100%,
+    9px 100%,
+    0 calc(100% - 9px)
+  );
+}
+
+.clip-chamfer-tr {
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+}
+
+.hud-surface {
+  background: rgba(15, 25, 35, 0.94);
+  border: 1px solid rgba(236, 232, 225, 0.14);
+}
+
+.hud-panel {
+  background: rgba(22, 34, 46, 0.88);
+  border: 1px solid rgba(236, 232, 225, 0.12);
+}
+
+.hazard-bg {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 70, 85, 0.09),
+    rgba(255, 70, 85, 0.09) 6px,
+    transparent 6px,
+    transparent 14px
+  );
+}
+
+/* Custom sleek tactical scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0A1017;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(236, 232, 225, 0.22);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #FF4655;
+}
+
+@keyframes scanline {
+  0% {
+    transform: translateY(0%);
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(100%);
+    opacity: 0.35;
+  }
+}
+
+.animate-scanline {
+  animation: scanline 2.2s ease-in-out infinite alternate;
+}

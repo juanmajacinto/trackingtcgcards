@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "1043551134144",
+    "firebase_url": "https://trackingtcgcards-07-default-rtdb.firebaseio.com",
+    "project_id": "trackingtcgcards-07",
+    "storage_bucket": "trackingtcgcards-07.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1043551134144:android:f9d5f2069e3e62cd82a825",
+        "android_client_info": {
+          "package_name": "com.trackingtcgcards.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1043551134144-1932oqts2v3r79ik1qma5cfuq2emo2rk.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.trackingtcgcards.app",
+            "certificate_hash": "a4ce4415b97fc734d0a73f9a14ef6291537fe7d4"
+          }
+        },
+        {
+          "client_id": "1043551134144-g301lfgrus8mc2dctlrj5p69t54lnh2a.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBpzbMTK24-PyTP6UrygBFR7NZH_PCyyeY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1043551134144-g301lfgrus8mc2dctlrj5p69t54lnh2a.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

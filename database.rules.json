@@ -1,0 +1,82 @@
+{
+  "rules": {
+    "users": {
+      ".read": "auth != null",
+      ".indexOn": ["emailLower", "friendCode"],
+      "$uid": {
+        ".write": "auth != null && auth.uid == $uid"
+      }
+    },
+    "friends": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        "$friendUid": {
+          ".write": "auth != null && (auth.uid == $uid || auth.uid == $friendUid)"
+        }
+      }
+    },
+    "friendRequests": {
+      "$toUid": {
+        ".read": "auth != null && auth.uid == $toUid",
+        "$fromUid": {
+          ".read": "auth != null && (auth.uid == $toUid || auth.uid == $fromUid)",
+          ".write": "auth != null && (auth.uid == $toUid || auth.uid == $fromUid)"
+        }
+      }
+    },
+    "roomInvites": {
+      "$toUid": {
+        ".read": "auth != null && auth.uid == $toUid",
+        "$gameId": {
+          ".write": "auth != null && (auth.uid == $toUid || (newData.exists() && newData.child('fromUid').val() == auth.uid && root.child('games/' + $gameId + '/hostUid').val() == auth.uid))"
+        }
+      }
+    },
+    "roomCodes": {
+      "$code": {
+        ".read": "auth != null",
+        ".write": "auth != null && (!data.exists() || data.child('hostUid').val() == auth.uid)"
+      }
+    },
+    "games": {
+      "$gameId": {
+        ".read": "auth != null && (data.child('hostUid').val() == auth.uid || data.child('players/p1/uid').val() == auth.uid || data.child('players/p2/uid').val() == auth.uid || data.child('assistant/uid').val() == auth.uid || root.child('roomInvites/' + auth.uid + '/' + $gameId).exists())",
+        ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() == auth.uid && newData.child('players/p1/uid').val() == auth.uid) || data.child('hostUid').val() == auth.uid || data.child('players/p1/uid').val() == auth.uid || data.child('players/p2/uid').val() == auth.uid || data.child('assistant/uid').val() == auth.uid)",
+        "players": {
+          "p2": {
+            ".write": "auth != null && !data.exists() && newData.exists() && newData.child('uid').val() == auth.uid && root.child('games/' + $gameId).exists() && root.child('games/' + $gameId + '/status').val() != 'finished' && (root.child('roomInvites/' + auth.uid + '/' + $gameId).exists() || newData.child('joinCode').val() == root.child('games/' + $gameId + '/roomCode').val())"
+          }
+        },
+        "assistant": {
+          ".write": "auth != null && newData.exists() && newData.child('uid').val() == auth.uid && root.child('games/' + $gameId).exists() && root.child('games/' + $gameId + '/status').val() != 'finished' && (root.child('games/' + $gameId + '/hostUid').val() == auth.uid || newData.child('pairedToken').val() == root.child('games/' + $gameId + '/pairingToken').val())"
+        },
+        "events": {
+          ".indexOn": ["timestamp", "turnNumber"]
+        }
+      }
+    },
+    "userGames": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".indexOn": ["createdAt"],
+        "$gameId": {
+          ".write": "auth != null && (auth.uid == $uid || root.child('games/' + $gameId + '/hostUid').val() == auth.uid || root.child('games/' + $gameId + '/players/p1/uid').val() == auth.uid || root.child('games/' + $gameId + '/players/p2/uid').val() == auth.uid || root.child('games/' + $gameId + '/assistant/uid').val() == auth.uid)"
+        }
+      }
+    },
+    "userStats": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid"
+      }
+    },
+    "cardCache": {
+      "$tcg": {
+        "$cardKey": {
+          ".read": "auth != null",
+          ".write": "auth != null"
+        }
+      }
+    }
+  }
+}

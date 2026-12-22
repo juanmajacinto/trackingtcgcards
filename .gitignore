@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+.firebase/
+firebase-debug.log
+firebase-debug.*.log
+*.local
+*.tsbuildinfo
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Flutter build artifacts
+mobile_flutter/build/
+mobile_flutter/android/build/
+mobile_flutter/android/app/build/
+mobile_flutter/.dart_tool/
+mobile_flutter/.flutter-plugins
+mobile_flutter/.flutter-plugins-dependencies
+mobile_flutter/android/.gradle/
+mobile_flutter/android/local.properties
+mobile_flutter/android/key.properties
+
