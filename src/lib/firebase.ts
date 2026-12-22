@@ -3,13 +3,28 @@ import {
   initializeAppCheck,
   ReCaptchaEnterpriseProvider,
 } from 'firebase/app-check';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from 'firebase/auth';
 import { getDatabase } from 'firebase/database';
 import { getAI, GoogleAIBackend } from 'firebase/ai';
 
+// On production Firebase Hosting (trackingtcgcards.web.app), always use same-origin
+// authDomain so iOS Safari ITP treats OAuth cookies & storage as 100% first-party.
+const resolvedAuthDomain =
+  typeof window !== 'undefined' &&
+  window.location.hostname === 'trackingtcgcards.web.app'
+    ? 'trackingtcgcards.web.app'
+    : import.meta.env.VITE_FIREBASE_AUTH_DOMAIN;
+
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  authDomain: resolvedAuthDomain,
   databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
@@ -36,7 +51,16 @@ if (recaptchaSiteKey) {
   });
 }
 
-export const auth = getAuth(app);
+// Explicit persistence fallback chain ensures iOS Safari & Private Browsing never drop sessions
+export const auth = initializeAuth(app, {
+  persistence: [
+    indexedDBLocalPersistence,
+    browserLocalPersistence,
+    browserSessionPersistence,
+  ],
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
+
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

@@ -105,6 +105,7 @@ export interface CardData {
   imageSmallUrl?: string | null;
   officialUrl: string;
   extraUrl?: string | null;
+  aiSummaryEs?: string | null;
 }
 
 export interface JudgeMessage {
@@ -127,10 +128,13 @@ export interface MatchEvent {
   turnOwnerSlot: PlayerSlotKey | null;
 
   playedBySlot?: PlayerSlotKey | 'unknown';
-  source?: 'scanner' | 'manual';
+  source?: 'scanner' | 'voice' | 'manual';
   card?: CardData;
   aiExplanationEs?: string;
   aiStatus?: 'pending' | 'ready' | 'error';
+  aiContextEs?: string;
+  aiContextStatus?: 'idle' | 'pending' | 'ready' | 'error';
+  aiRetryRequestedAt?: number | null;
   confidence?: 'high' | 'medium' | 'low';
   corrected?: boolean;
   judgeMessages?: Record<string, JudgeMessage>;

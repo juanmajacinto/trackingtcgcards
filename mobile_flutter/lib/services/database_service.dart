@@ -3,6 +3,7 @@ import 'package:firebase_database/firebase_database.dart';
 import '../models/tcg_models.dart';
 import 'device_service.dart';
 import 'gemini_ai_service.dart';
+import 'ygoprodeck_service.dart';
 
 class DatabaseService {
   static const String publicAppUrl = 'https://trackingtcgcards.web.app';
@@ -891,6 +892,10 @@ class DatabaseService {
       });
     }
 
+    final cachedSummary = (card.aiSummaryEs != null && card.aiSummaryEs!.trim().isNotEmpty)
+        ? card.aiSummaryEs!.trim()
+        : await YgoProDeckService.getCachedCardSummary(card.passcode);
+
     final playedBy = explicitSlot ?? activeSlot ?? 'unknown';
     final evRef = _root.child('games/${room.id}/events').push();
     final eventId = evRef.key!;
@@ -907,29 +912,32 @@ class DatabaseService {
       'playedBySlot': playedBy,
       'source': source,
       'card': card.toMap(),
-      'aiStatus': 'pending',
-      'aiExplanationEs': '',
+      'aiStatus': cachedSummary != null ? 'ready' : 'pending',
+      'aiExplanationEs': cachedSummary ?? '',
       'confidence': confidence,
       'corrected': false,
     });
 
-    // Generate contextual Gemini explanation asynchronously
-    () async {
-      try {
-        final explanation =
-            await GeminiAiService.explainCardInMatchContext(card, room);
-        await _root.child('games/${room.id}/events/$eventId').update({
-          'aiExplanationEs': explanation,
-          'aiStatus': 'ready',
-        });
-      } catch (e) {
-        await _root.child('games/${room.id}/events/$eventId').update({
-          'aiExplanationEs':
-              'No se pudo generar análisis automático ($e). Podés consultar al Juez IA.',
-          'aiStatus': 'error',
-        });
-      }
-    }();
+    // Only call Gemini ONCE per unique card globally — then cache forever in cardCache!
+    if (cachedSummary == null) {
+      () async {
+        try {
+          final summary = await GeminiAiService.explainCardBaseSummary(card);
+          await YgoProDeckService.saveCachedCardSummary(card, summary);
+          await _root.child('games/${room.id}/events/$eventId').update({
+            'aiExplanationEs': summary,
+            'aiStatus': 'ready',
+            'aiRetryRequestedAt': null,
+          });
+        } catch (e) {
+          await _root.child('games/${room.id}/events/$eventId').update({
+            'aiExplanationEs':
+                'No se pudo generar análisis automático ($e). Podés tocar REINTENTAR o consultar al Juez IA.',
+            'aiStatus': 'error',
+          });
+        }
+      }();
+    }
 
     return eventId;
   }
@@ -941,28 +949,89 @@ class DatabaseService {
   ) =>
       _root.child('games/$gameId/events/$eventId').update({'playedBySlot': slot});
 
+  static final Set<String> _inFlightAiRelayIds = {};
+
   static Future<void> retryCardExplanation(
     GameRoom room,
     MatchEvent event,
   ) async {
     final card = event.card;
     if (card == null) return;
+
+    // 1. Check shared cardCache first (0 Gemini calls!)
+    final cached = await YgoProDeckService.getCachedCardSummary(card.passcode);
+    if (cached != null) {
+      await _root.child('games/${room.id}/events/${event.id}').update({
+        'aiExplanationEs': cached,
+        'aiStatus': 'ready',
+        'aiRetryRequestedAt': null,
+      });
+      return;
+    }
+
     await _root.child('games/${room.id}/events/${event.id}').update({
       'aiStatus': 'pending',
       'aiExplanationEs': '',
+      'aiRetryRequestedAt': null,
     });
     try {
-      final explanation =
-          await GeminiAiService.explainCardInMatchContext(card, room);
+      final summary = await GeminiAiService.explainCardBaseSummary(card);
+      await YgoProDeckService.saveCachedCardSummary(card, summary);
       await _root.child('games/${room.id}/events/${event.id}').update({
-        'aiExplanationEs': explanation,
+        'aiExplanationEs': summary,
         'aiStatus': 'ready',
+        'aiRetryRequestedAt': null,
       });
     } catch (e) {
       await _root.child('games/${room.id}/events/${event.id}').update({
         'aiExplanationEs':
             'No se pudo generar análisis automático ($e). Podés consultar al Juez IA.',
         'aiStatus': 'error',
+      });
+    }
+  }
+
+  /// On-demand contextual AI analysis (called ONLY when a player explicitly taps the button)
+  static Future<void> analyzeCardInMatchContext(
+    GameRoom room,
+    MatchEvent event,
+  ) async {
+    final card = event.card;
+    if (card == null) return;
+    await _root.child('games/${room.id}/events/${event.id}').update({
+      'aiContextStatus': 'pending',
+    });
+    try {
+      final analysis =
+          await GeminiAiService.explainCardInMatchContext(card, room);
+      await _root.child('games/${room.id}/events/${event.id}').update({
+        'aiContextEs': analysis,
+        'aiContextStatus': 'ready',
+      });
+    } catch (e) {
+      await _root.child('games/${room.id}/events/${event.id}').update({
+        'aiContextEs': 'No se pudo analizar el contexto del duelo ($e).',
+        'aiContextStatus': 'error',
+      });
+    }
+  }
+
+  /// Called by the Android Assistant APK to automatically fulfill any pending/retry card AI
+  /// summaries requested from Web clients (e.g. if a browser hit App Check or adblock issues).
+  static void fulfillPendingAiFromAssistant(GameRoom room) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final ev in room.events) {
+      if (ev.kind != 'card' || ev.card == null) continue;
+      final needsHelp = (ev.aiRetryRequestedAt != null && ev.aiStatus != 'ready') ||
+          (ev.aiStatus == 'pending' && now - ev.timestamp > 4500);
+      if (!needsHelp) continue;
+      final key = '${room.id}:${ev.id}:${ev.aiRetryRequestedAt ?? 0}';
+      if (_inFlightAiRelayIds.contains(key)) continue;
+      _inFlightAiRelayIds.add(key);
+      retryCardExplanation(room, ev).whenComplete(() {
+        Future.delayed(const Duration(seconds: 6), () {
+          _inFlightAiRelayIds.remove(key);
+        });
       });
     }
   }

@@ -4,25 +4,35 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Frameless bold K. emblem centered inside Android adaptive safe zone -->
     <group
-        android:translateX="22"
-        android:translateY="22">
-        <path
-            android:fillColor="#0F1923"
-            android:pathData="M8,0 L64,0 L64,56 L56,64 L0,64 L0,8 Z" />
-        <path
-            android:fillColor="#00000000"
-            android:strokeColor="#FF4655"
-            android:strokeWidth="2.5"
-            android:pathData="M10,2 L62,2 L62,54 L54,62 L2,62 L2,10 Z" />
+        android:translateX="17.2"
+        android:translateY="17.2"
+        android:scaleX="1.15"
+        android:scaleY="1.15">
+        <!-- Subtle tactical depth shadow -->
+        <group
+            android:translateX="1.4"
+            android:translateY="2.0">
+            <path
+                android:fillColor="#55000000"
+                android:pathData="M14,14 L21,14 L21,50 L12,50 L12,16 Z" />
+            <path
+                android:fillColor="#55000000"
+                android:pathData="M33,14 L43.5,14 L30.5,31 L44,50 L33.5,50 L23,34.5 L23,27.5 Z" />
+            <path
+                android:fillColor="#55000000"
+                android:pathData="M46,43 L53,43 L53,50 L46,50 Z" />
+        </group>
+        <!-- Crisp K. emblem (Crimson pillar + Riot Bone chevron + Mint tactical dot) -->
         <path
             android:fillColor="#FF4655"
-            android:pathData="M16,18 L28,18 L40,46 L31,46 Z" />
+            android:pathData="M14,14 L21,14 L21,50 L12,50 L12,16 Z" />
         <path
             android:fillColor="#ECE8E1"
-            android:pathData="M48,18 L39,18 L34,31 L40,42 Z" />
+            android:pathData="M33,14 L43.5,14 L30.5,31 L44,50 L33.5,50 L23,34.5 L23,27.5 Z" />
         <path
             android:fillColor="#10F5B8"
-            android:pathData="M46,42 L52,42 L52,48 L46,48 Z" />
+            android:pathData="M46,43 L53,43 L53,50 L46,50 Z" />
     </group>
 </vector>

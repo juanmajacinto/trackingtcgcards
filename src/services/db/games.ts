@@ -14,7 +14,12 @@ import {
 import { getDeviceId, getDeviceName } from '../../lib/device';
 import { auth, rtdb } from '../../lib/firebase';
 import { generatePairingToken, generateRoomCode, stripUndefined } from '../../lib/format';
-import { askJudgeQuestion, explainCardInMatchContext } from '../ai/gemini';
+import {
+  askJudgeQuestion,
+  explainCardBaseSummary,
+  explainCardInMatchContext,
+} from '../ai/gemini';
+import { getCachedCardSummary, saveCachedCardSummary } from '../tcg/ygoprodeck';
 import type {
   AssistantDevice,
   CardData,
@@ -726,7 +731,7 @@ export async function abandonAndSurrenderMatch(
 export async function logCardPlay(params: {
   room: GameRoom;
   card: CardData;
-  source: 'scanner' | 'manual';
+  source: 'scanner' | 'voice' | 'manual';
   confidence?: 'high' | 'medium' | 'low';
   explicitSlot?: PlayerSlotKey | 'unknown';
 }): Promise<string> {
@@ -750,6 +755,14 @@ export async function logCardPlay(params: {
     });
   }
 
+  const canonicalCard: CardData = {
+    ...card,
+    nameEs: card.nameEn || card.nameEs,
+  };
+  const cachedSummary =
+    canonicalCard.aiSummaryEs?.trim() ||
+    (await getCachedCardSummary(canonicalCard.passcode));
+
   const playedBySlot: PlayerSlotKey | 'unknown' =
     explicitSlot ?? activeSlot ?? 'p1';
 
@@ -764,9 +777,9 @@ export async function logCardPlay(params: {
     turnOwnerSlot: activeSlot,
     playedBySlot,
     source,
-    card,
-    aiStatus: 'pending',
-    aiExplanationEs: '',
+    card: canonicalCard,
+    aiStatus: cachedSummary ? 'ready' : 'pending',
+    aiExplanationEs: cachedSummary || '',
     confidence,
     corrected: false,
   };
@@ -787,21 +800,36 @@ export async function logCardPlay(params: {
   };
   void syncSummariesForParticipants(nextRoom);
 
-  void (async () => {
-    try {
-      const explanation = await explainCardInMatchContext(card, nextRoom);
-      await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
-        aiExplanationEs: explanation,
-        aiStatus: 'ready',
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Error al generar explicación';
-      await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
-        aiExplanationEs: `No se pudo generar explicación automática (${msg}). Podés leer el texto oficial arriba o preguntar al Juez IA.`,
-        aiStatus: 'error',
-      });
-    }
-  })();
+  // Only call Gemini if this card's base Spanish summary isn't already in cardCache!
+  if (!cachedSummary) {
+    void (async () => {
+      try {
+        const summary = await explainCardBaseSummary(canonicalCard);
+        await saveCachedCardSummary(canonicalCard, summary);
+        await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+          aiExplanationEs: summary,
+          aiStatus: 'ready',
+        });
+      } catch (err) {
+        const assistantAlive =
+          Boolean(room.assistant) &&
+          Date.now() - (room.assistant?.lastHeartbeatAt || 0) < 45_000;
+        if (assistantAlive) {
+          // Delegate to the connected Android Assistant APK (which holds a verified Play Integrity/Debug token)
+          await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+            aiStatus: 'pending',
+            aiRetryRequestedAt: Date.now(),
+          });
+          return;
+        }
+        const msg = err instanceof Error ? err.message : 'Error al generar explicación';
+        await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+          aiExplanationEs: `No se pudo generar explicación automática (${msg}). Podés leer el texto oficial abajo o tocar REINTENTAR.`,
+          aiStatus: 'error',
+        });
+      }
+    })();
+  }
 
   return eventId;
 }
@@ -821,15 +849,24 @@ export async function correctCardInEvent(
   eventId: string,
   newCard: CardData
 ): Promise<void> {
+  const canonical: CardData = { ...newCard, nameEs: newCard.nameEn || newCard.nameEs };
+  const cachedSummary =
+    canonical.aiSummaryEs?.trim() || (await getCachedCardSummary(canonical.passcode));
+
   await update(ref(rtdb, `games/${room.id}/events/${eventId}`), stripUndefined({
-    card: newCard,
+    card: canonical,
     corrected: true,
-    aiStatus: 'pending',
-    aiExplanationEs: '',
+    aiStatus: cachedSummary ? 'ready' : 'pending',
+    aiExplanationEs: cachedSummary || '',
+    aiContextEs: null,
+    aiContextStatus: 'idle',
   }));
 
+  if (cachedSummary) return;
+
   try {
-    const explanation = await explainCardInMatchContext(newCard, room);
+    const explanation = await explainCardBaseSummary(canonical);
+    await saveCachedCardSummary(canonical, explanation);
     await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
       aiExplanationEs: explanation,
       aiStatus: 'ready',
@@ -847,21 +884,68 @@ export async function retryCardExplanation(
 ): Promise<void> {
   const ev = room.events?.[eventId];
   if (!ev?.card) return;
+  const canonical: CardData = { ...ev.card, nameEs: ev.card.nameEn || ev.card.nameEs };
+
+  // 1. Check shared cardCache first (0 Gemini calls, instant even if Web App Check fails!)
+  const cachedSummary = await getCachedCardSummary(canonical.passcode);
+  if (cachedSummary) {
+    await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+      aiExplanationEs: cachedSummary,
+      aiStatus: 'ready',
+      aiRetryRequestedAt: null,
+    });
+    return;
+  }
+
   await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
     aiStatus: 'pending',
     aiExplanationEs: '',
+    aiRetryRequestedAt: Date.now(),
   });
   try {
-    const explanation = await explainCardInMatchContext(ev.card, room);
+    const explanation = await explainCardBaseSummary(canonical);
+    await saveCachedCardSummary(canonical, explanation);
     await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
       aiExplanationEs: explanation,
       aiStatus: 'ready',
+      aiRetryRequestedAt: null,
     });
   } catch (err) {
+    const assistantAlive =
+      Boolean(room.assistant) &&
+      Date.now() - (room.assistant?.lastHeartbeatAt || 0) < 45_000;
+    if (assistantAlive) {
+      // Keep pending briefly so the paired Android Assistant relays & fulfills it!
+      return;
+    }
     const msg = err instanceof Error ? err.message : 'Error al generar explicación';
     await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
-      aiExplanationEs: `No se pudo generar explicación automática (${msg}). Podés leer el texto oficial arriba o preguntar al Juez IA.`,
+      aiExplanationEs: `No se pudo generar explicación automática (${msg}). Podés leer el texto oficial abajo o preguntar al Juez IA.`,
       aiStatus: 'error',
+    });
+  }
+}
+
+export async function analyzeCardInMatchContext(
+  room: GameRoom,
+  eventId: string
+): Promise<void> {
+  const ev = room.events?.[eventId];
+  if (!ev?.card) return;
+  await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+    aiContextStatus: 'pending',
+  });
+  try {
+    const analysis = await explainCardInMatchContext(ev.card, room);
+    await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+      aiContextEs: analysis,
+      aiContextStatus: 'ready',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Error analizando contexto';
+    await update(ref(rtdb, `games/${room.id}/events/${eventId}`), {
+      aiContextEs: `No se pudo analizar el contexto del duelo (${msg}).`,
+      aiContextStatus: 'error',
     });
   }
 }

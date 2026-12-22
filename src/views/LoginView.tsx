@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { signInWithPopup, signInWithRedirect } from 'firebase/auth';
-import { Camera, Crosshair, Gavel, ShieldCheck, Timer } from 'lucide-react';
+import { Camera, Gavel, ShieldCheck, Timer } from 'lucide-react';
 import { auth, googleProvider } from '../lib/firebase';
 
 interface LoginViewProps {
@@ -14,13 +14,25 @@ export function LoginView({ pendingBanner }: LoginViewProps) {
   const handleGoogleSignIn = async () => {
     setLoading(true);
     setError(null);
+    const ua = navigator.userAgent || '';
+    const isIosBrowser =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
     try {
+      // On iOS Safari, same-origin redirect (authDomain = trackingtcgcards.web.app)
+      // avoids iOS popup blocking and ITP cross-site storage issues.
+      if (isIosBrowser) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       await signInWithPopup(auth, googleProvider);
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       if (
         code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment'
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/internal-error'
       ) {
         await signInWithRedirect(auth, googleProvider);
         return;
@@ -64,9 +76,11 @@ export function LoginView({ pendingBanner }: LoginViewProps) {
           </div>
 
           <div className="mt-5 flex flex-col items-center text-center">
-            <div className="clip-chamfer-sm flex h-16 w-16 items-center justify-center border border-[#FF4655]/60 bg-[#FF4655]/15">
-              <Crosshair className="h-8 w-8 text-[#FF4655]" />
-            </div>
+            <img
+              src="/favicon.svg"
+              alt="K. Tracking TCG"
+              className="h-16 w-16 shadow-lg shadow-[#FF4655]/20"
+            />
 
             <h1 className="font-display mt-4 text-4xl font-black uppercase tracking-wider text-[#ECE8E1]">
               TRACKING <span className="text-[#FF4655]">TCG</span> CARDS
@@ -87,9 +101,9 @@ export function LoginView({ pendingBanner }: LoginViewProps) {
               <Camera className="h-5 w-5 shrink-0 text-[#10F5B8]" />
               <span>
                 <strong className="font-hud uppercase tracking-wide text-[#ECE8E1]">
-                  3er Celular Asistente:
+                  3er Celular Asistente (Cámara + Voz):
                 </strong>{' '}
-                escaneo automático con retícula IA sincronizado a ambos jugadores.
+                escaneo automático o por voz (&quot;Invoco...&quot; / &quot;Activo...&quot;) sincronizado a ambos jugadores.
               </span>
             </div>
             <div className="hud-panel flex items-center gap-3 p-3">

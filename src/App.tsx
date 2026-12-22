@@ -115,28 +115,56 @@ export default function App() {
     }, 4500);
   }, []);
 
-  // Auth listener
+  // Auth listener (properly awaits redirect result for iOS Safari before unlocking UI)
   useEffect(() => {
-    void getRedirectResult(auth).catch(() => undefined);
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (!firebaseUser) {
+    let active = true;
+    let redirectChecked = false;
+    let latestUser: typeof auth.currentUser = auth.currentUser;
+
+    const finalizeIfReady = async () => {
+      if (!active || !redirectChecked) return;
+      if (!latestUser) {
         setProfile(null);
         setAuthReady(true);
         return;
       }
       try {
-        const synced = await syncUserProfile(firebaseUser);
-        setProfile(synced);
+        const synced = await syncUserProfile(latestUser);
+        if (active) setProfile(synced);
       } catch (err) {
         showToast(
           'err',
           err instanceof Error ? err.message : 'Error sincronizando tu perfil.'
         );
       } finally {
-        setAuthReady(true);
+        if (active) setAuthReady(true);
       }
+    };
+
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      latestUser = firebaseUser;
+      void finalizeIfReady();
     });
-    return () => unsub();
+
+    void getRedirectResult(auth)
+      .then((cred) => {
+        if (cred?.user) {
+          latestUser = cred.user;
+        }
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Error completando acceso con Google.';
+        showToast('err', msg);
+      })
+      .finally(() => {
+        redirectChecked = true;
+        void finalizeIfReady();
+      });
+
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [showToast]);
 
   const navigate = useCallback((next: ActiveRoute) => {

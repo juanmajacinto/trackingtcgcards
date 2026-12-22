@@ -32,6 +32,7 @@ import { buildJoinRoomUrl, buildPairAssistantUrl } from '../lib/qr';
 import {
   abandonAndSurrenderMatch,
   adjustPlayerScore,
+  analyzeCardInMatchContext,
   askJudgeOnEvent,
   claimPlayerTurn,
   correctCardInEvent,
@@ -578,35 +579,59 @@ export function MatchView({
                                 SCAN
                               </span>
                             )}
+                            {ev.source === 'voice' && (
+                              <span className="bg-[#00D1FF]/18 px-1.5 py-0.5 text-[#00D1FF]">
+                                🎙 VOZ
+                              </span>
+                            )}
+                            {ev.source === 'manual' && (
+                              <span className="bg-[#ECE8E1]/14 px-1.5 py-0.5 text-[#ECE8E1]/80">
+                                MANUAL
+                              </span>
+                            )}
                           </div>
                           <ExternalLink className="h-3.5 w-3.5 text-[#8B9BB4] transition group-hover:text-[#F5B731]" />
                         </div>
 
-                        <h4 className="font-display mt-1 truncate text-xl font-extrabold uppercase leading-tight text-[#ECE8E1]">
-                          {ev.card.nameEs}
+                        {/* Official verified API Card Name ONLY (never voice STT typo!) */}
+                        <h4 className="font-display mt-1.5 truncate text-2xl font-black uppercase leading-none text-[#ECE8E1]">
+                          {ev.card.nameEn || ev.card.nameEs}
                         </h4>
-                        {ev.card.nameEs !== ev.card.nameEn && (
-                          <div className="truncate text-[11px] text-[#ECE8E1]/65">
-                            {ev.card.nameEn} · {ev.card.type}
-                          </div>
-                        )}
 
-                        <div className="mt-1.5 text-xs leading-snug text-[#ECE8E1]/90">
-                          {ev.aiStatus === 'pending' ? (
-                            <span className="inline-flex items-center gap-1.5 text-[#F5B731]">
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                              Gemini analizando en contexto...
-                            </span>
+                        {/* High-signal Battle Stats (ATK / DEF / Type) — clean scannable HUD without summary clutter */}
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 font-mono-tech text-[11px] font-bold uppercase">
+                          {ev.card.atk != null ? (
+                            <>
+                              <span className="border border-[#FF4655]/50 bg-[#FF4655]/18 px-2 py-0.5 text-[#FF8A93]">
+                                ATK {ev.card.atk}
+                              </span>
+                              {ev.card.def != null && (
+                                <span className="border border-[#00D1FF]/45 bg-[#00D1FF]/15 px-2 py-0.5 text-[#66E3FF]">
+                                  DEF {ev.card.def}
+                                </span>
+                              )}
+                              {ev.card.level != null && (
+                                <span className="border border-[#F5B731]/35 bg-[#F5B731]/12 px-1.5 py-0.5 text-[10px] text-[#F5B731]">
+                                  ★{ev.card.level}
+                                </span>
+                              )}
+                            </>
                           ) : (
-                            <p className="line-clamp-3 whitespace-pre-line">
-                              {ev.aiExplanationEs || ev.card.descEn}
-                            </p>
+                            <span className="border border-[#F5B731]/40 bg-[#F5B731]/14 px-2 py-0.5 text-[10px] text-[#F5B731]">
+                              {ev.card.type}
+                              {ev.card.race ? ` · ${ev.card.race}` : ''}
+                            </span>
+                          )}
+                          {ev.card.atk != null && (
+                            <span className="truncate text-[10px] font-medium text-[#ECE8E1]/60">
+                              {ev.card.type}
+                            </span>
                           )}
                         </div>
 
                         <div className="mt-2 flex items-center justify-between font-mono-tech text-[10px] uppercase">
                           <span className={isP1 ? 'text-[#93C5FD] group-hover:underline' : isP2 ? 'text-[#66E3FF] group-hover:underline' : 'text-[#F5B731] group-hover:underline'}>
-                            ABRIR CARTA + LINK + JUEZ IA →
+                            VER DETALLE + EFECTO + JUEZ IA →
                           </span>
                           {judgeCount > 0 && (
                             <span className="inline-flex items-center gap-1 bg-[#F5B731]/20 px-1.5 py-0.5 font-bold text-[#F5B731]">
@@ -886,6 +911,7 @@ export function MatchView({
           onTogglePlayer={(slot) => updateCardPlayedBy(room.id, selectedEvent.id, slot)}
           onReplaceCard={(newCard) => correctCardInEvent(room, selectedEvent.id, newCard)}
           onRetryAi={() => retryCardExplanation(room, selectedEvent.id)}
+          onAnalyzeContext={() => analyzeCardInMatchContext(room, selectedEvent.id)}
           onDeleteEvent={() => deleteMatchEvent(room.id, selectedEvent.id)}
           onAskJudge={(q) =>
             askJudgeOnEvent({ room, event: selectedEvent, user: profile, question: q })

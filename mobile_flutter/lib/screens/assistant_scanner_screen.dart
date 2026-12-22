@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -10,9 +10,23 @@ import '../services/database_service.dart';
 import '../services/device_service.dart';
 import '../services/foreground_scanner_service.dart';
 import '../services/gemini_ai_service.dart';
+import '../services/voice_card_service.dart';
 import '../services/ygoprodeck_service.dart';
 import '../theme/tactical_theme.dart';
 import '../widgets/tactical_widgets.dart';
+
+/// Top-level isolate helper: fixes Samsung EXIF rotation & downscales off the UI thread.
+Uint8List _prepareJpegInIsolate(Uint8List rawBytes) {
+  final decoded = img.decodeImage(rawBytes);
+  if (decoded == null) return rawBytes;
+  var oriented = img.bakeOrientation(decoded);
+  if (oriented.width > 840 || oriented.height > 840) {
+    oriented = oriented.width >= oriented.height
+        ? img.copyResize(oriented, width: 840)
+        : img.copyResize(oriented, height: 840);
+  }
+  return Uint8List.fromList(img.encodeJpg(oriented, quality: 82));
+}
 
 enum _DetectorStage {
   idle,
@@ -49,6 +63,11 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
   bool _cameraReady = false;
   String? _cameraError;
   bool _autoScan = true;
+  bool _voiceOn = false;
+  bool _voiceListening = false;
+  bool _voiceBusy = false;
+  String _voiceHeardText = '';
+  final VoiceCardService _voiceService = VoiceCardService();
   bool _soundOn = true;
   bool _torchOn = false;
   bool _oledStealth = false;
@@ -84,6 +103,234 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
     });
     _initRoomAndService();
     _initCamera();
+    _setupVoiceCallbacks();
+    DeviceService.loadVoiceEnabled().then((wasOn) {
+      if (mounted && wasOn && !_voiceOn) {
+        _toggleVoice(persist: false);
+      }
+    });
+  }
+
+  void _setupVoiceCallbacks() {
+    _voiceService.onStateChanged = (listening, label) {
+      if (!mounted) return;
+      setState(() {
+        _voiceListening = listening;
+        if (!listening && !_voiceOn) {
+          _voiceHeardText = '';
+        }
+      });
+    };
+    _voiceService.onTranscript = (words) {
+      if (!mounted) return;
+      setState(() => _voiceHeardText = words);
+    };
+    _voiceService.onCommandDetected = (cmd) {
+      _handleVoiceCommand(cmd);
+    };
+  }
+
+  Future<void> _toggleVoice({bool persist = true}) async {
+    if (_voiceOn) {
+      await _voiceService.stop();
+      if (persist) await DeviceService.setVoiceEnabled(false);
+      if (mounted) {
+        setState(() {
+          _voiceOn = false;
+          _voiceListening = false;
+          _voiceHeardText = '';
+        });
+      }
+      return;
+    }
+
+    final res = await _voiceService.start();
+    if (!mounted) return;
+    if (res.ok) {
+      if (persist) await DeviceService.setVoiceEnabled(true);
+      setState(() {
+        _voiceOn = true;
+        _voiceListening = true;
+        _statusText = 'VOZ ACTIVA // DECÍ "INVOCO...", "ACTIVO..." O "PASO"';
+      });
+      DeviceService.feedbackTurn();
+    } else {
+      setState(() {
+        _voiceOn = false;
+        _stage = _DetectorStage.error;
+        _statusText = (res.error ?? 'VOZ NO DISPONIBLE').toUpperCase();
+      });
+      DeviceService.feedbackError();
+    }
+  }
+
+  Future<void> _handleVoiceCommand(SpokenCardCommand cmd) async {
+    final room = _room;
+    if (room == null || room.status == 'finished' || _voiceBusy) return;
+
+    // 1. Handle hands-free turn passing ("Paso" / "Paso turno" / "Termino mi turno")
+    if (cmd.type == VoiceCommandType.passTurn) {
+      _voiceBusy = true;
+      await _voiceService.setPausedForWork(true);
+      try {
+        final String nextSlot;
+        final bool soloNext;
+        if (room.p2 == null) {
+          nextSlot = 'p1';
+          soloNext = room.status == 'active';
+        } else if (room.status == 'lobby' || room.turnState.activeSlot == null) {
+          nextSlot = 'p1';
+          soloNext = false;
+        } else {
+          nextSlot = room.turnState.activeSlot == 'p1' ? 'p2' : 'p1';
+          soloNext = false;
+        }
+
+        await DatabaseService.claimPlayerTurn(
+          room,
+          nextSlot,
+          allowSoloNext: soloNext,
+        ).timeout(const Duration(seconds: 8));
+
+        final nextName = nextSlot == 'p1'
+            ? room.p1.displayName
+            : (room.p2?.displayName ?? room.p1.displayName);
+        if (mounted) {
+          setState(() {
+            _stage = _DetectorStage.logged;
+            _statusText =
+                '⏱ TURNO PASADO POR VOZ → ${nextSlot.toUpperCase()} · ${nextName.toUpperCase()}';
+            _voiceHeardText = '';
+          });
+        }
+        DeviceService.feedbackTurn();
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _stage = _DetectorStage.error;
+            _statusText = 'ERROR AL PASAR TURNO // $e';
+          });
+        }
+        DeviceService.feedbackError();
+      } finally {
+        _voiceBusy = false;
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        await _voiceService.setPausedForWork(false);
+        Future.delayed(const Duration(milliseconds: 1600), () {
+          if (mounted && !_analyzing && !_voiceBusy) {
+            setState(() {
+              _stage = _DetectorStage.idle;
+              _statusText = _voiceOn
+                  ? 'LISTO // CÁMARA O VOZ ("INVOCO...", "ACTIVO...", "PASO")'
+                  : 'AUTO LISTO // ACERCÁ O APOYÁ SIGUIENTE CARTA';
+            });
+          }
+        });
+      }
+      return;
+    }
+
+    // 2. Handle spoken card recognition ("Invoco...", "Activo...", etc.)
+    _voiceBusy = true;
+    await _voiceService.setPausedForWork(true);
+    if (mounted) {
+      setState(() {
+        _stage = _DetectorStage.analyzing;
+        _statusText =
+            'VOZ (${cmd.trigger.toUpperCase()}) // BUSCANDO "${cmd.cardQuery.toUpperCase()}"...';
+      });
+    }
+    DeviceService.feedbackCapture();
+
+    try {
+      // Strictly never pass raw spoken text as nameEs — only resolve to canonical official API card!
+      CardData? official = await YgoProDeckService.lookupCard(
+        nameEn: cmd.cardQuery,
+      ).timeout(const Duration(seconds: 8));
+
+      if (official == null) {
+        final resolved = await GeminiAiService.resolveSpokenYgoCardName(
+          cmd.cardQuery,
+        ).timeout(const Duration(seconds: 10));
+        if (resolved.matched && resolved.nameEn != null && resolved.nameEn!.isNotEmpty) {
+          official = await YgoProDeckService.lookupCard(
+            nameEn: resolved.nameEn,
+          ).timeout(const Duration(seconds: 8));
+        }
+      }
+
+      if (official == null) {
+        if (mounted) {
+          setState(() {
+            _stage = _DetectorStage.noCard;
+            _statusText =
+                'VOZ // NO ENCONTRÉ "${cmd.cardQuery.toUpperCase()}"';
+          });
+        }
+        DeviceService.feedbackError();
+        return;
+      }
+
+      final foundCard = official;
+
+      // Shared 12s anti-duplicate guard with camera scanner!
+      if (_lastCardPasscode == foundCard.passcode &&
+          _lastCardAt != null &&
+          DateTime.now().difference(_lastCardAt!).inSeconds < 12) {
+        if (mounted) {
+          setState(() {
+            _stage = _DetectorStage.duplicate;
+            _statusText = 'YA REGISTRADA // ${foundCard.officialTitle.toUpperCase()}';
+          });
+        }
+        return;
+      }
+
+      await DatabaseService.logCardPlay(
+        room: room,
+        card: foundCard,
+        source: 'voice',
+        confidence: 'high',
+      ).timeout(const Duration(seconds: 10));
+
+      _lastCardPasscode = foundCard.passcode;
+      _lastCardAt = DateTime.now();
+      await ForegroundScannerService.updateStatus(
+        'Última (Voz): ${foundCard.officialTitle} (${room.name})',
+      );
+
+      if (mounted) {
+        setState(() {
+          _stage = _DetectorStage.logged;
+          _statusText = 'VOZ REGISTRADA // ${foundCard.officialTitle.toUpperCase()}';
+          _voiceHeardText = '';
+        });
+      }
+      DeviceService.feedbackSuccess();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _stage = _DetectorStage.error;
+          _statusText = 'ERROR VOZ // $e';
+        });
+      }
+      DeviceService.feedbackError();
+    } finally {
+      _voiceBusy = false;
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+      await _voiceService.setPausedForWork(false);
+      Future.delayed(const Duration(milliseconds: 1400), () {
+        if (mounted && !_analyzing && !_voiceBusy) {
+          setState(() {
+            _stage = _DetectorStage.idle;
+            _lockProgress = 0;
+            _statusText = _voiceOn
+                ? 'LISTO // CÁMARA O VOZ ("INVOCO...", "ACTIVO...", "PASO")'
+                : 'AUTO LISTO // ACERCÁ O APOYÁ SIGUIENTE CARTA';
+          });
+        }
+      });
+    }
   }
 
   @override
@@ -91,6 +338,7 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _heartbeatTimer?.cancel();
     _roomSub?.cancel();
+    _voiceService.dispose();
     _stopImageStreamSafe();
     _cameraController?.dispose();
     WakelockPlus.disable();
@@ -100,12 +348,21 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        _cameraController != null &&
-        _cameraReady &&
-        !_streaming &&
-        !_analyzing) {
-      _startImageStreamSafe();
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      if (_voiceOn) {
+        _voiceService.setPausedForWork(true);
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      if (_cameraController != null &&
+          _cameraReady &&
+          !_streaming &&
+          !_analyzing) {
+        _startImageStreamSafe();
+      }
+      if (_voiceOn) {
+        _voiceService.forceRecover();
+      }
     }
   }
 
@@ -121,12 +378,15 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
         DeviceService.clearActiveSession();
         ForegroundScannerService.stop();
         _stopImageStreamSafe();
+        _voiceService.stop();
       } else if (room != null) {
         final tcg = getTcgConfig(room.tcg);
         final lpLine = room.p2 != null
             ? '${room.p1.displayName.split(' ').first} ${room.p1.score} vs ${room.p2!.displayName.split(' ').first} ${room.p2!.score} ${tcg.scoreLabel}'
             : '${room.p1.displayName.split(' ').first} ${room.p1.score} ${tcg.scoreLabel} (Solo)';
         ForegroundScannerService.updateStatus('Escaneando · $lpLine');
+        // Relay & fulfill any Web-submitted card AI summary/retry with Android's verified App Check token
+        DatabaseService.fulfillPendingAiFromAssistant(room);
       }
     });
 
@@ -156,7 +416,7 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
       );
       final controller = CameraController(
         back,
-        ResolutionPreset.high,
+        ResolutionPreset.medium,
         enableAudio: false,
         imageFormatGroup: ImageFormatGroup.yuv420,
       );
@@ -236,11 +496,11 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
   ({double sceneDiffMin, double motionStill, int stableMs}) get _sensCfg {
     switch (_sensitivity) {
       case 'low':
-        return (sceneDiffMin: 15.0, motionStill: 7.5, stableMs: 850);
+        return (sceneDiffMin: 14.0, motionStill: 8.5, stableMs: 580);
       case 'high':
-        return (sceneDiffMin: 7.0, motionStill: 14.0, stableMs: 500);
+        return (sceneDiffMin: 7.0, motionStill: 15.0, stableMs: 260);
       default:
-        return (sceneDiffMin: 10.0, motionStill: 10.5, stableMs: 650);
+        return (sceneDiffMin: 9.5, motionStill: 11.5, stableMs: 400);
     }
   }
 
@@ -286,7 +546,7 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
     if (_room == null || _room!.status == 'finished') return;
 
     final now = DateTime.now();
-    if (now.difference(_lastFrameCheck).inMilliseconds < 220) return;
+    if (now.difference(_lastFrameCheck).inMilliseconds < 140) return;
     _lastFrameCheck = now;
 
     final grid = _sampleFullFrameYGrid(camImg);
@@ -372,19 +632,8 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
       final xfile = await ctrl.takePicture();
       final rawBytes = await xfile.readAsBytes();
 
-      // Fix Samsung EXIF orientation FIRST & preserve FULL frame (no tight crop!)
-      // so close-up, angled, or off-center cards are NEVER chopped off!
-      Uint8List uploadBytes = rawBytes;
-      final decoded = img.decodeImage(rawBytes);
-      if (decoded != null) {
-        var oriented = img.bakeOrientation(decoded);
-        if (oriented.width > 1024 || oriented.height > 1024) {
-          oriented = oriented.width >= oriented.height
-              ? img.copyResize(oriented, width: 1024)
-              : img.copyResize(oriented, height: 1024);
-        }
-        uploadBytes = Uint8List.fromList(img.encodeJpg(oriented, quality: 86));
-      }
+      // Run Samsung EXIF orientation & resize off the UI thread (3x faster, zero stutter!)
+      final uploadBytes = await compute(_prepareJpegInIsolate, rawBytes);
 
       final idRes = await GeminiAiService.identifyYgoCardFromPhoto(uploadBytes);
       if (!idRes.detected ||
@@ -474,12 +723,14 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
       if (_room != null && _room!.status != 'finished') {
         await _startImageStreamSafe();
       }
-      Future.delayed(const Duration(milliseconds: 2400), () {
-        if (mounted && !_analyzing) {
+      Future.delayed(const Duration(milliseconds: 950), () {
+        if (mounted && !_analyzing && !_voiceBusy) {
           setState(() {
             _stage = _DetectorStage.idle;
             _lockProgress = 0;
-            _statusText = 'AUTO LISTO // ACERCÁ O APOYÁ SIGUIENTE CARTA';
+            _statusText = _voiceOn
+                ? 'LISTO // CÁMARA O VOZ ("INVOCO...", "ACTIVO...", "PASO")'
+                : 'AUTO LISTO // ACERCÁ O APOYÁ SIGUIENTE CARTA';
           });
         }
       });
@@ -882,20 +1133,105 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // Live Voice Transcript Strip (tap to force-recover mic instantly!)
+                      if (_voiceOn)
+                        GestureDetector(
+                          onTap: () {
+                            _voiceService.forceRecover();
+                            DeviceService.feedbackCapture();
+                            setState(() {
+                              _voiceHeardText = '';
+                              _statusText = 'MICRÓFONO REINICIADO // ESCUCHANDO...';
+                            });
+                          },
+                          child: Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: TacticalColors.cyan.withValues(alpha: 0.12),
+                              border: Border.all(
+                                color: TacticalColors.cyan.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _voiceListening
+                                      ? LucideIcons.mic
+                                      : LucideIcons.micOff,
+                                  size: 14,
+                                  color: TacticalColors.cyan,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _voiceHeardText.isNotEmpty
+                                        ? '“$_voiceHeardText”'
+                                        : 'ESCUCHANDO // "INVOCO...", "ACTIVO..." O "PASO"',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TacticalTypography.mono(
+                                      size: 10,
+                                      color: TacticalColors.cyan,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '↻',
+                                  style: TacticalTypography.mono(
+                                    size: 12,
+                                    color: TacticalColors.cyan,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       Row(
                         children: [
                           Expanded(
                             child: TacticalButton(
                               label: _stage == _DetectorStage.analyzing
                                   ? 'ANALIZANDO...'
-                                  : 'CAPTURAR AHORA',
+                                  : 'CAPTURAR',
                               icon: LucideIcons.camera,
                               loading: _stage == _DetectorStage.analyzing,
                               onPressed: () =>
                                   _captureAndIdentify(manualForce: true),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
+                          OutlinedButton.icon(
+                            onPressed: _toggleVoice,
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: _voiceOn
+                                  ? TacticalColors.cyan.withValues(alpha: 0.18)
+                                  : TacticalColors.arena,
+                              side: BorderSide(
+                                color: _voiceOn
+                                    ? TacticalColors.cyan
+                                    : TacticalColors.hairline,
+                              ),
+                              foregroundColor: _voiceOn
+                                  ? TacticalColors.cyan
+                                  : TacticalColors.steel,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 14,
+                              ),
+                            ),
+                            icon: Icon(
+                              _voiceOn ? LucideIcons.mic : LucideIcons.micOff,
+                              size: 16,
+                            ),
+                            label: Text(_voiceOn ? 'VOZ ON' : 'VOZ'),
+                          ),
+                          const SizedBox(width: 6),
                           OutlinedButton.icon(
                             onPressed: () {
                               setState(() {
@@ -905,7 +1241,9 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
                                   _stillSince = null;
                                   _statusText = 'AUTO ON // ESCANEANDO...';
                                 } else {
-                                  _statusText = 'AUTO PAUSADO // USÁ CAPTURA MANUAL';
+                                  _statusText = _voiceOn
+                                      ? 'SOLO VOZ // DECÍ "INVOCO..." O "ACTIVO..."'
+                                      : 'AUTO PAUSADO // USÁ CAPTURA MANUAL';
                                 }
                               });
                             },
@@ -922,7 +1260,7 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
                                   ? TacticalColors.mint
                                   : TacticalColors.steel,
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
+                                horizontal: 10,
                                 vertical: 14,
                               ),
                             ),
@@ -930,7 +1268,7 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
                               _autoScan ? LucideIcons.pause : LucideIcons.play,
                               size: 16,
                             ),
-                            label: Text(_autoScan ? 'AUTO ON' : 'AUTO OFF'),
+                            label: Text(_autoScan ? 'AUTO' : 'OFF'),
                           ),
                         ],
                       ),
@@ -1091,13 +1429,26 @@ class _AssistantScannerScreenState extends State<AssistantScannerScreen>
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'MODO STEALTH OLED // ESCÁNER ACTIVO',
+                        _voiceOn
+                            ? 'MODO STEALTH OLED // CÁMARA + VOZ ACTIVOS'
+                            : 'MODO STEALTH OLED // ESCÁNER ACTIVO',
                         textAlign: TextAlign.center,
                         style: TacticalTypography.hud(
                           size: 13,
                           color: TacticalColors.steel,
                         ),
                       ),
+                      if (_voiceOn && _voiceHeardText.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          '🎙 “$_voiceHeardText”',
+                          textAlign: TextAlign.center,
+                          style: TacticalTypography.mono(
+                            size: 11,
+                            color: TacticalColors.cyan.withValues(alpha: 0.8),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Text(
                         _statusText,

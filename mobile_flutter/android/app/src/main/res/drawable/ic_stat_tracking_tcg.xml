@@ -4,19 +4,14 @@
     android:height="24dp"
     android:viewportWidth="64"
     android:viewportHeight="64">
-    <!-- Android status bar / notification icon: pure white silhouette on transparent -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
-        android:pathData="M10,3 L61,3 L61,54 L54,61 L3,61 L3,10 Z" />
+    <!-- Pure white frameless K. silhouette for Android status bar & push notifications -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M15,17 L28,17 L41,47 L31,47 Z" />
+        android:pathData="M11,11 L20,11 L20,53 L8.5,53 L8.5,13.5 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M49,17 L39,17 L34,31 L40,42 Z" />
+        android:pathData="M33.5,11 L46,11 L30.5,31 L46.5,53 L34,53 L22.5,35 L22.5,27 Z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M46,42 L53,42 L53,49 L46,49 Z" />
+        android:pathData="M48,44.5 L56.5,44.5 L56.5,53 L48,53 Z" />
 </vector>

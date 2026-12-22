@@ -138,6 +138,41 @@ function summarizeRecentHistory(room: GameRoom, maxEvents = 14): string {
     .join('\n');
 }
 
+export async function resolveSpokenYgoCardName(spokenQuery: string): Promise<{
+  matched: boolean;
+  nameEn: string | null;
+  nameEs: string | null;
+}> {
+  const safe = spokenQuery.replace(/"/g, '');
+  const prompt = `Eres un experto en Yu-Gi-Oh! TCG. Un jugador dijo por voz (en español o pronunciando un nombre inglés con acento español) el nombre de una carta de Yu-Gi-Oh! y el micrófono transcribió:
+"${safe}"
+
+Identifica la carta oficial de Yu-Gi-Oh! más probable aunque haya errores fonéticos del dictado por voz (ej: "caligo clau crou" -> "Caligo Claw Crow", "agujero oscuro" -> "Dark Hole", "flor de ceniza" -> "Ash Blossom & Joyous Spring", "tifon del espacio mistico" -> "Mystical Space Typhoon").
+Responde ÚNICAMENTE un JSON válido:
+{
+  "matched": boolean,
+  "nameEn": string | null,
+  "nameEs": string | null
+}
+Si claramente NO corresponde a ninguna carta de Yu-Gi-Oh! real, responde {"matched": false, "nameEn": null, "nameEs": null}.`;
+
+  try {
+    const raw = await generateWithFallback(EXPLAIN_MODELS, [prompt], true);
+    const parsed = JSON.parse(cleanJsonText(raw)) as {
+      matched?: boolean;
+      nameEn?: string | null;
+      nameEs?: string | null;
+    };
+    return {
+      matched: Boolean(parsed.matched),
+      nameEn: parsed.nameEn ? String(parsed.nameEn).trim() : null,
+      nameEs: parsed.nameEs ? String(parsed.nameEs).trim() : null,
+    };
+  } catch {
+    return { matched: false, nameEn: null, nameEs: null };
+  }
+}
+
 export async function translateYgoNameToEnglish(spanishTerm: string): Promise<string[]> {
   const prompt = `Traduce este término o nombre parcial de carta de Yu-Gi-Oh! del español al nombre oficial en inglés del TCG.
 Devuelve SOLO un JSON array de 1 a 3 strings en inglés (sin texto extra).
@@ -156,6 +191,27 @@ Entrada: "${spanishTerm.replace(/"/g, '')}"`;
     // Fallback ignored
   }
   return [];
+}
+
+/**
+ * Reusable card-level Spanish explanation cached permanently in cardCache/yugioh/{passcode}.
+ * Generated ONCE per unique card across all matches so repeated plays cost 0 Gemini calls!
+ */
+export async function explainCardBaseSummary(card: CardData): Promise<string> {
+  const prompt = `Eres un Juez oficial de Yu-Gi-Oh! que explica cartas en español rioplatense/neutro muy claro.
+
+REGLA DE ORO: NUNCA inventes efectos. Basate EXCLUSIVAMENTE en el texto oficial PSCT provisto abajo.
+
+=== CARTA ===
+- Nombre oficial: ${card.nameEn}
+- Tipo: ${card.type}${card.atk != null ? ` | ATK ${card.atk} / DEF ${card.def ?? '?'}` : ''}${card.level != null ? ` | Nivel/Rango ${card.level}` : ''}
+- Texto oficial EN (PSCT): ${card.descEn}
+
+Responde de forma MUY clara, directa y corta (máximo 110 palabras). NO incluyas saludos ni introducción; empezá directamente por la primera viñeta usando exactamente estos 2 puntos:
+• **Qué hace en criollo:** traducción fiel y explicación simple de su efecto real.
+• **Cuándo se puede usar:** en qué fase/turno se activa, velocidad, costo o restricción (ej. "una vez por turno", descartar, tributar).`;
+
+  return generateWithFallback(EXPLAIN_MODELS, [prompt], false);
 }
 
 export async function explainCardInMatchContext(

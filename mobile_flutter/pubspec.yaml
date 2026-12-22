@@ -52,6 +52,7 @@ dependencies:
   url_launcher: ^6.3.2
   image: ^4.13.1
   firebase_app_check: ^0.5.1
+  speech_to_text: ^7.4.0
 
 dev_dependencies:
   flutter_test:

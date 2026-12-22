@@ -347,6 +347,7 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
     final judgeCtrl = TextEditingController();
     bool asking = false;
     bool retryingAi = false;
+    bool analyzingCtx = false;
 
     showModalBottomSheet<void>(
       context: context,
@@ -417,17 +418,9 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      card.nameEs.toUpperCase(),
+                      card.officialTitle.toUpperCase(),
                       style: TacticalTypography.display(size: 30),
                     ),
-                    if (card.nameEs != card.nameEn)
-                      Text(
-                        card.nameEn,
-                        style: TacticalTypography.body(
-                          size: 12,
-                          color: TacticalColors.steel,
-                        ),
-                      ),
                     const SizedBox(height: 14),
                     if (card.imageUrl.isNotEmpty)
                       Center(
@@ -484,7 +477,7 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  'ANÁLISIS TÁCTICO // GEMINI IA',
+                                  'RESUMEN OFICIAL EN ESPAÑOL (CACHÉ)',
                                   style: TacticalTypography.mono(
                                     size: 10,
                                     color: TacticalColors.gold,
@@ -537,7 +530,7 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    'Analizando texto oficial y contexto...',
+                                    'Generando resumen oficial (se guarda en caché)...',
                                     style: TacticalTypography.body(size: 13),
                                   ),
                                 ),
@@ -550,6 +543,69 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
                                   ? event.aiExplanationEs!
                                   : card.descEn,
                               style: TacticalTypography.body(size: 13),
+                            ),
+                          const Divider(height: 20),
+                          if (event.aiContextStatus == 'ready' &&
+                              event.aiContextEs != null &&
+                              event.aiContextEs!.isNotEmpty) ...[
+                            Text(
+                              '✦ CONTEXTO DE ESTE DUELO',
+                              style: TacticalTypography.mono(
+                                size: 10,
+                                color: TacticalColors.mint,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              event.aiContextEs!,
+                              style: TacticalTypography.body(size: 12),
+                            ),
+                          ] else if (event.aiContextStatus == 'pending' ||
+                              analyzingCtx)
+                            Row(
+                              children: [
+                                const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: TacticalColors.mint,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'ANALIZANDO EN CONTEXTO DEL TURNO...',
+                                  style: TacticalTypography.mono(
+                                    size: 10,
+                                    color: TacticalColors.mint,
+                                  ),
+                                ),
+                              ],
+                            )
+                          else
+                            OutlinedButton.icon(
+                              onPressed: () async {
+                                setSheetState(() => analyzingCtx = true);
+                                try {
+                                  await DatabaseService
+                                      .analyzeCardInMatchContext(room, event);
+                                } finally {
+                                  if (ctx.mounted) {
+                                    setSheetState(() => analyzingCtx = false);
+                                  }
+                                }
+                              },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: TacticalColors.mint,
+                                side: BorderSide(
+                                  color: TacticalColors.mint
+                                      .withValues(alpha: 0.55),
+                                ),
+                              ),
+                              icon: const Icon(LucideIcons.sparkles, size: 14),
+                              label: const Text(
+                                'ANALIZAR EN CONTEXTO DE ESTE DUELO',
+                              ),
                             ),
                         ],
                       ),
@@ -1299,28 +1355,93 @@ class _MatchHudScreenState extends State<MatchHudScreen> {
                                               const HudTag(
                                                 label: 'SCAN',
                                                 color: TacticalColors.mint,
+                                              )
+                                            else if (ev.source == 'voice')
+                                              const HudTag(
+                                                label: '🎙 VOZ',
+                                                color: TacticalColors.cyan,
+                                              )
+                                            else if (ev.source == 'manual')
+                                              const HudTag(
+                                                label: 'MANUAL',
+                                                color: TacticalColors.steel,
                                               ),
                                           ],
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          ev.card!.nameEs.toUpperCase(),
-                                          style:
-                                              TacticalTypography.display(size: 20),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          ev.aiStatus == 'pending'
-                                              ? 'Gemini analizando...'
-                                              : (ev.aiExplanationEs ??
-                                                  ev.card!.descEn),
-                                          maxLines: 3,
+                                          ev.card!.officialTitle.toUpperCase(),
+                                          maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
-                                          style: TacticalTypography.body(
-                                            size: 12,
-                                            color: TacticalColors.bone
-                                                .withValues(alpha: 0.85),
-                                          ),
+                                          style:
+                                              TacticalTypography.display(size: 22),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            if (ev.card!.atk != null) ...[
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: TacticalColors.crimson
+                                                      .withValues(alpha: 0.18),
+                                                  border: Border.all(
+                                                    color: TacticalColors.crimson
+                                                        .withValues(alpha: 0.55),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  'ATK ${ev.card!.atk}',
+                                                  style: TacticalTypography.mono(
+                                                    size: 11,
+                                                    color: const Color(0xFFFF8A93),
+                                                  ),
+                                                ),
+                                              ),
+                                              if (ev.card!.def != null)
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 2,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: TacticalColors.cyan
+                                                        .withValues(alpha: 0.15),
+                                                    border: Border.all(
+                                                      color: TacticalColors.cyan
+                                                          .withValues(alpha: 0.5),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    'DEF ${ev.card!.def}',
+                                                    style: TacticalTypography.mono(
+                                                      size: 11,
+                                                      color: const Color(0xFF66E3FF),
+                                                    ),
+                                                  ),
+                                                ),
+                                              if (ev.card!.level != null)
+                                                HudTag(
+                                                  label: '★${ev.card!.level}',
+                                                  color: TacticalColors.gold,
+                                                ),
+                                            ] else
+                                              HudTag(
+                                                label: ev.card!.race != null
+                                                    ? '${ev.card!.type.toUpperCase()} · ${ev.card!.race!.toUpperCase()}'
+                                                    : ev.card!.type.toUpperCase(),
+                                                color: TacticalColors.gold,
+                                              ),
+                                          ],
                                         ),
                                       ],
                                     ),

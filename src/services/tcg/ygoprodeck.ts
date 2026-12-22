@@ -1,4 +1,4 @@
-import { get, ref, set } from 'firebase/database';
+import { get, ref, set, update } from 'firebase/database';
 import { rtdb } from '../../lib/firebase';
 import { stripUndefined } from '../../lib/format';
 import { translateYgoNameToEnglish } from '../ai/gemini';
@@ -52,17 +52,18 @@ function buildOfficialUrls(enCard: YgoApiCard): { officialUrl: string; extraUrl:
   return { officialUrl, extraUrl };
 }
 
-function mapApiCard(enCard: YgoApiCard, optionalNameEs?: string | null): CardData {
+function mapApiCard(enCard: YgoApiCard): CardData {
   const passcode = String(enCard.id);
   const { officialUrl, extraUrl } = buildOfficialUrls(enCard);
   const img = enCard.card_images?.[0];
 
+  // ALWAYS use canonical official YGOPRODeck API name (never polluted by voice STT!)
   return {
     id: passcode,
     passcode,
     tcg: 'yugioh',
     nameEn: enCard.name,
-    nameEs: optionalNameEs?.trim() || enCard.name,
+    nameEs: enCard.name,
     type: enCard.type || 'Card',
     descEn: enCard.desc || '',
     descEs: enCard.desc || '',
@@ -76,6 +77,7 @@ function mapApiCard(enCard: YgoApiCard, optionalNameEs?: string | null): CardDat
     imageSmallUrl: img?.image_url_small || img?.image_url || null,
     officialUrl,
     extraUrl,
+    aiSummaryEs: null,
   };
 }
 
@@ -86,7 +88,12 @@ async function readCachedCard(passcode: string): Promise<CardData | null> {
   try {
     const snap = await get(ref(rtdb, `cardCache/yugioh/${passcode}`));
     if (snap.exists()) {
-      const card = snap.val() as CardData;
+      const raw = snap.val() as CardData;
+      // Guarantee canonical official API name even if an older cache entry had a polluted nameEs
+      const card: CardData = {
+        ...raw,
+        nameEs: raw.nameEn || raw.nameEs,
+      };
       memoryCache.set(passcode, card);
       return card;
     }
@@ -94,6 +101,39 @@ async function readCachedCard(passcode: string): Promise<CardData | null> {
     // Cache miss or offline
   }
   return null;
+}
+
+export async function getCachedCardSummary(passcode: string): Promise<string | null> {
+  const cached = await readCachedCard(passcode);
+  const text = cached?.aiSummaryEs?.trim();
+  return text && text.length > 10 ? text : null;
+}
+
+export async function saveCachedCardSummary(
+  card: CardData,
+  summaryEs: string
+): Promise<void> {
+  const clean = summaryEs.trim();
+  if (!clean) return;
+  const updated: CardData = {
+    ...card,
+    nameEs: card.nameEn || card.nameEs,
+    aiSummaryEs: clean,
+  };
+  memoryCache.set(card.passcode, updated);
+  try {
+    await update(ref(rtdb, `cardCache/yugioh/${card.passcode}`), {
+      aiSummaryEs: clean,
+      nameEn: updated.nameEn,
+      nameEs: updated.nameEn,
+    });
+  } catch {
+    try {
+      await set(ref(rtdb, `cardCache/yugioh/${card.passcode}`), stripUndefined(updated));
+    } catch {
+      // Non-fatal
+    }
+  }
 }
 
 async function writeCachedCard(card: CardData): Promise<void> {
@@ -107,17 +147,11 @@ async function writeCachedCard(card: CardData): Promise<void> {
 
 async function hydrateFromCanonicalId(
   idNum: number,
-  preloadedEn?: YgoApiCard,
-  optionalNameEs?: string | null
+  preloadedEn?: YgoApiCard
 ): Promise<CardData | null> {
   const passcode = String(idNum);
   const cached = await readCachedCard(passcode);
   if (cached) {
-    if (optionalNameEs && cached.nameEs === cached.nameEn && optionalNameEs !== cached.nameEn) {
-      const enriched = { ...cached, nameEs: optionalNameEs };
-      void writeCachedCard(enriched);
-      return enriched;
-    }
     return cached;
   }
 
@@ -125,7 +159,7 @@ async function hydrateFromCanonicalId(
   const enCard = enList[0];
   if (!enCard) return null;
 
-  const card = mapApiCard(enCard, optionalNameEs);
+  const card = mapApiCard(enCard);
   void writeCachedCard(card);
   return card;
 }
@@ -139,7 +173,7 @@ export async function lookupYgoCard(query: {
   if (query.passcode) {
     const cleanDigits = query.passcode.replace(/\D/g, '');
     if (cleanDigits.length >= 6 && cleanDigits.length <= 9) {
-      const hydrated = await hydrateFromCanonicalId(Number(cleanDigits), undefined, query.nameEs);
+      const hydrated = await hydrateFromCanonicalId(Number(cleanDigits));
       if (hydrated) return hydrated;
     }
   }
@@ -148,7 +182,7 @@ export async function lookupYgoCard(query: {
   if (query.nameEn && query.nameEn.trim().length > 1) {
     const exactEn = await fetchYgoEndpoint({ name: query.nameEn.trim() });
     if (exactEn[0]) {
-      return hydrateFromCanonicalId(exactEn[0].id, exactEn[0], query.nameEs);
+      return hydrateFromCanonicalId(exactEn[0].id, exactEn[0]);
     }
   }
 
@@ -160,7 +194,7 @@ export async function lookupYgoCard(query: {
       offset: '0',
     });
     if (fuzzyEn[0]) {
-      return hydrateFromCanonicalId(fuzzyEn[0].id, fuzzyEn[0], query.nameEs);
+      return hydrateFromCanonicalId(fuzzyEn[0].id, fuzzyEn[0]);
     }
   }
 
@@ -170,7 +204,7 @@ export async function lookupYgoCard(query: {
     for (const enCandidate of translated) {
       const res = await fetchYgoEndpoint({ fname: enCandidate, num: '5', offset: '0' });
       if (res[0]) {
-        return hydrateFromCanonicalId(res[0].id, res[0], query.nameEs);
+        return hydrateFromCanonicalId(res[0].id, res[0]);
       }
     }
   }

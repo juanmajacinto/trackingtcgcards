@@ -22,6 +22,7 @@ interface CardDetailModalProps {
   onTogglePlayer: (slot: PlayerSlotKey | 'unknown') => Promise<void>;
   onReplaceCard: (newCard: CardData) => Promise<void>;
   onRetryAi?: () => Promise<void>;
+  onAnalyzeContext?: () => Promise<void>;
   onDeleteEvent: () => Promise<void>;
   onAskJudge: (question: string) => Promise<void>;
   onClose: () => void;
@@ -34,6 +35,7 @@ export function CardDetailModal({
   onTogglePlayer,
   onReplaceCard,
   onRetryAi,
+  onAnalyzeContext,
   onDeleteEvent,
   onAskJudge,
   onClose,
@@ -43,6 +45,7 @@ export function CardDetailModal({
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [retryingAi, setRetryingAi] = useState(false);
+  const [analyzingCtx, setAnalyzingCtx] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
   const [showReplace, setShowReplace] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -125,11 +128,8 @@ export function CardDetailModal({
               )}
             </div>
             <h3 className="font-display mt-1 truncate text-2xl font-black uppercase text-[#ECE8E1]">
-              {card.nameEs}
+              {card.nameEn || card.nameEs}
             </h3>
-            {card.nameEs !== card.nameEn && (
-              <p className="truncate text-xs text-[#8B9BB4]">{card.nameEn}</p>
-            )}
           </div>
           <button
             type="button"
@@ -272,12 +272,12 @@ export function CardDetailModal({
             </div>
           </div>
 
-          {/* Contextual Gemini AI Analysis */}
+          {/* Cached Reusable Spanish Card Summary (0 Gemini calls on repeat plays!) */}
           <div className="border-l-2 border-l-[#F5B731] bg-[#16222E]/90 p-4">
             <div className="flex items-center justify-between gap-2">
               <div className="font-mono-tech flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-[#F5B731]">
                 <Sparkles className="h-3.5 w-3.5" />
-                ANÁLISIS TÁCTICO // GEMINI IA
+                RESUMEN OFICIAL EN ESPAÑOL (CACHÉ)
               </div>
               {onRetryAi && event.aiStatus !== 'ready' && !retryingAi && (
                 <button
@@ -299,11 +299,53 @@ export function CardDetailModal({
             {event.aiStatus === 'pending' || retryingAi ? (
               <div className="mt-2 flex items-center gap-2 text-sm text-[#ECE8E1]">
                 <Loader2 className="h-4 w-4 animate-spin text-[#F5B731]" />
-                Analizando texto oficial y contexto del turno...
+                Generando resumen oficial (se guarda en caché)...
               </div>
             ) : (
               <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#ECE8E1]">
                 {event.aiExplanationEs || 'Sin explicación generada todavía.'}
+              </div>
+            )}
+
+            {/* On-demand Match Context AI — called ONLY when explicitly requested */}
+            {onAnalyzeContext && (
+              <div className="mt-3 border-t border-[#ECE8E1]/10 pt-3">
+                {event.aiContextStatus === 'ready' && event.aiContextEs ? (
+                  <div className="space-y-1">
+                    <div className="font-mono-tech text-[10px] font-bold uppercase tracking-widest text-[#10F5B8]">
+                      ✦ CONTEXTO DE ESTE DUELO
+                    </div>
+                    <div className="whitespace-pre-wrap text-xs leading-relaxed text-[#ECE8E1]/90">
+                      {event.aiContextEs}
+                    </div>
+                  </div>
+                ) : event.aiContextStatus === 'pending' || analyzingCtx ? (
+                  <div className="flex items-center gap-2 font-mono-tech text-[11px] text-[#10F5B8]">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ANALIZANDO EN CONTEXTO DEL TURNO Y CARTAS EN MESA...
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {event.aiContextStatus === 'error' && event.aiContextEs && (
+                      <p className="text-xs text-[#FF8A93]">{event.aiContextEs}</p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setAnalyzingCtx(true);
+                        try {
+                          await onAnalyzeContext();
+                        } finally {
+                          setAnalyzingCtx(false);
+                        }
+                      }}
+                      className="font-hud inline-flex items-center gap-1.5 border border-[#10F5B8]/45 bg-[#10F5B8]/10 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-[#10F5B8] hover:bg-[#10F5B8]/20"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      ANALIZAR EN CONTEXTO DE ESTE DUELO
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

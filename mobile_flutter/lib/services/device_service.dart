@@ -9,9 +9,20 @@ class DeviceService {
   static const _lastGameIdKey = 'ttcg_flutter_last_game_id_v1';
   static const _lastGameModeKey = 'ttcg_flutter_last_game_mode_v1';
   static const _soundEnabledKey = 'ttcg_flutter_sound_enabled_v1';
+  static const _voiceEnabledKey = 'ttcg_flutter_voice_enabled_v1';
   static const _safeChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   static bool _soundEnabled = true;
+
+  static Future<bool> loadVoiceEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_voiceEnabledKey) ?? false;
+  }
+
+  static Future<void> setVoiceEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_voiceEnabledKey, enabled);
+  }
 
   static Future<bool> loadSoundEnabled() async {
     final prefs = await SharedPreferences.getInstance();

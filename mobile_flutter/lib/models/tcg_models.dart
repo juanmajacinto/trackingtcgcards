@@ -340,6 +340,7 @@ class CardData {
     required this.officialUrl,
     this.imageSmallUrl,
     this.extraUrl,
+    this.aiSummaryEs,
     this.atk,
     this.def,
     this.level,
@@ -366,34 +367,43 @@ class CardData {
   final String? imageSmallUrl;
   final String officialUrl;
   final String? extraUrl;
+  final String? aiSummaryEs;
 
-  factory CardData.fromMap(Map<String, dynamic> m) => CardData(
-        id: (m['id'] ?? m['passcode'] ?? '').toString(),
-        passcode: (m['passcode'] ?? m['id'] ?? '').toString(),
-        tcg: (m['tcg'] ?? 'yugioh').toString(),
-        nameEn: (m['nameEn'] ?? '').toString(),
-        nameEs: (m['nameEs'] ?? m['nameEn'] ?? '').toString(),
-        type: (m['type'] ?? 'Card').toString(),
-        descEn: (m['descEn'] ?? '').toString(),
-        descEs: (m['descEs'] ?? m['descEn'] ?? '').toString(),
-        atk: m['atk'] != null ? asInt(m['atk']) : null,
-        def: m['def'] != null ? asInt(m['def']) : null,
-        level: m['level'] != null ? asInt(m['level']) : null,
-        attribute: m['attribute']?.toString(),
-        race: m['race']?.toString(),
-        archetype: m['archetype']?.toString(),
-        imageUrl: (m['imageUrl'] ?? '').toString(),
-        imageSmallUrl: m['imageSmallUrl']?.toString(),
-        officialUrl: (m['officialUrl'] ?? '').toString(),
-        extraUrl: m['extraUrl']?.toString(),
-      );
+  /// Canonical display title strictly from YGOPRODeck API (never polluted by voice STT)
+  String get officialTitle => nameEn.trim().isNotEmpty ? nameEn : nameEs;
+
+  factory CardData.fromMap(Map<String, dynamic> m) {
+    final en = (m['nameEn'] ?? '').toString();
+    final es = (m['nameEs'] ?? '').toString();
+    return CardData(
+      id: (m['id'] ?? m['passcode'] ?? '').toString(),
+      passcode: (m['passcode'] ?? m['id'] ?? '').toString(),
+      tcg: (m['tcg'] ?? 'yugioh').toString(),
+      nameEn: en.isNotEmpty ? en : es,
+      nameEs: en.isNotEmpty ? en : es,
+      type: (m['type'] ?? 'Card').toString(),
+      descEn: (m['descEn'] ?? '').toString(),
+      descEs: (m['descEs'] ?? m['descEn'] ?? '').toString(),
+      atk: m['atk'] != null ? asInt(m['atk']) : null,
+      def: m['def'] != null ? asInt(m['def']) : null,
+      level: m['level'] != null ? asInt(m['level']) : null,
+      attribute: m['attribute']?.toString(),
+      race: m['race']?.toString(),
+      archetype: m['archetype']?.toString(),
+      imageUrl: (m['imageUrl'] ?? '').toString(),
+      imageSmallUrl: m['imageSmallUrl']?.toString(),
+      officialUrl: (m['officialUrl'] ?? '').toString(),
+      extraUrl: m['extraUrl']?.toString(),
+      aiSummaryEs: m['aiSummaryEs']?.toString(),
+    );
+  }
 
   Map<String, dynamic> toMap() => {
         'id': id,
         'passcode': passcode,
         'tcg': tcg,
-        'nameEn': nameEn,
-        'nameEs': nameEs,
+        'nameEn': officialTitle,
+        'nameEs': officialTitle,
         'type': type,
         'descEn': descEn,
         'descEs': descEs,
@@ -407,6 +417,8 @@ class CardData {
         if (imageSmallUrl != null) 'imageSmallUrl': imageSmallUrl,
         'officialUrl': officialUrl,
         if (extraUrl != null) 'extraUrl': extraUrl,
+        if (aiSummaryEs != null && aiSummaryEs!.trim().isNotEmpty)
+          'aiSummaryEs': aiSummaryEs,
       };
 }
 
@@ -450,6 +462,9 @@ class MatchEvent {
     this.card,
     this.aiExplanationEs,
     this.aiStatus,
+    this.aiContextEs,
+    this.aiContextStatus,
+    this.aiRetryRequestedAt,
     this.confidence,
     this.corrected = false,
     this.judgeMessages = const [],
@@ -472,6 +487,9 @@ class MatchEvent {
   final CardData? card;
   final String? aiExplanationEs;
   final String? aiStatus;
+  final String? aiContextEs;
+  final String? aiContextStatus;
+  final int? aiRetryRequestedAt;
   final String? confidence;
   final bool corrected;
   final List<JudgeMessage> judgeMessages;
@@ -501,6 +519,11 @@ class MatchEvent {
       card: m['card'] != null ? CardData.fromMap(asStringMap(m['card'])) : null,
       aiExplanationEs: m['aiExplanationEs']?.toString(),
       aiStatus: m['aiStatus']?.toString(),
+      aiContextEs: m['aiContextEs']?.toString(),
+      aiContextStatus: m['aiContextStatus']?.toString(),
+      aiRetryRequestedAt: m['aiRetryRequestedAt'] != null
+          ? asInt(m['aiRetryRequestedAt'])
+          : null,
       confidence: m['confidence']?.toString(),
       corrected: m['corrected'] == true,
       judgeMessages: jmList,
